@@ -5,9 +5,13 @@ Linux app written in Rust with egui.
 
 ## Run
 
+Download `sightreader-x86_64.AppImage` from the
+[latest release](https://github.com/jojo-chaechae/sightreader/releases/latest)
+(x86_64 Linux, glibc 2.35 or newer). Scores and pianos are included.
+
 ```sh
-./dist/sightreader-x86_64.AppImage   # packaged, everything included
-cargo run --release                  # from source
+chmod +x sightreader-x86_64.AppImage
+./sightreader-x86_64.AppImage
 ```
 
 ## Build from source
