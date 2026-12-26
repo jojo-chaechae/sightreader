@@ -139,6 +139,7 @@ pub fn install(ctx: &egui::Context) {
             widget.weak_bg_fill = fill;
             widget.bg_fill = fill;
             widget.bg_stroke = Stroke::NONE;
+            widget.fg_stroke = Stroke::new(1.5, TEXT);
             widget.expansion = 0.0;
         }
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);

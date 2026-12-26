@@ -220,6 +220,13 @@ impl Player {
         self.reset(store, audio);
     }
 
+    /// Ends a tempo run, for when something else takes over the screen.
+    pub fn halt(&mut self, store: &Store, audio: Option<&Audio>) {
+        if matches!(self.run, Run::Tempo { .. }) {
+            self.stop(store, audio);
+        }
+    }
+
     pub fn toggle(&mut self, store: &Store, audio: Option<&Audio>) {
         if matches!(self.run, Run::Tempo { .. }) {
             self.stop(store, audio);

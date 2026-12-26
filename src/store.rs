@@ -31,6 +31,49 @@ pub struct Settings {
     /// File name of the chosen soundfont; `None` leaves the sound to the piano.
     pub soundfont: Option<String>,
     pub volume: f32,
+    pub synth: SynthSettings,
+}
+
+/// What the FluidSynth settings window changes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SynthSettings {
+    /// Bank and number; `None` is the soundfont's first instrument.
+    pub preset: Option<(u16, u8)>,
+    pub reverb: bool,
+    pub reverb_room: f64,
+    pub reverb_damping: f64,
+    pub reverb_width: f64,
+    pub reverb_level: f64,
+    pub chorus: bool,
+    pub chorus_voices: u8,
+    pub chorus_level: f64,
+    pub chorus_speed: f64,
+    pub chorus_depth: f64,
+    pub polyphony: u16,
+    /// Audio buffer in frames; smaller reacts faster but may crackle.
+    pub buffer: u32,
+}
+
+/// FluidSynth's own defaults.
+impl Default for SynthSettings {
+    fn default() -> Self {
+        Self {
+            preset: None,
+            reverb: true,
+            reverb_room: 0.5,
+            reverb_damping: 0.2,
+            reverb_width: 0.8,
+            reverb_level: 0.7,
+            chorus: true,
+            chorus_voices: 3,
+            chorus_level: 0.6,
+            chorus_speed: 0.2,
+            chorus_depth: 4.25,
+            polyphony: 256,
+            buffer: 256,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -43,6 +86,7 @@ impl Default for Settings {
 
             soundfont: None,
             volume: 0.5,
+            synth: SynthSettings::default(),
         }
     }
 }

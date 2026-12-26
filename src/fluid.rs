@@ -1,7 +1,9 @@
 //! The few calls of libfluidsynth we need.
 
-use std::ffi::{CString, c_char, c_double, c_float, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_double, c_float, c_int, c_void};
 use std::path::Path;
+
+use crate::store::SynthSettings;
 
 #[repr(C)]
 struct Settings {
@@ -11,6 +13,24 @@ struct Settings {
 #[repr(C)]
 struct Synth {
     _opaque: [u8; 0],
+}
+
+#[repr(C)]
+struct SoundFont {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+struct SoundFontPreset {
+    _opaque: [u8; 0],
+}
+
+/// One instrument of a soundfont.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Preset {
+    pub bank: u16,
+    pub number: u8,
+    pub name: String,
 }
 
 unsafe extern "C" {
@@ -27,6 +47,30 @@ unsafe extern "C" {
     fn fluid_synth_pitch_bend(synth: *mut Synth, channel: c_int, value: c_int) -> c_int;
     fn fluid_synth_set_gain(synth: *mut Synth, gain: c_float);
     fn fluid_synth_all_sounds_off(synth: *mut Synth, channel: c_int) -> c_int;
+    fn fluid_synth_set_polyphony(synth: *mut Synth, voices: c_int) -> c_int;
+    fn fluid_synth_reverb_on(synth: *mut Synth, group: c_int, on: c_int) -> c_int;
+    fn fluid_synth_set_reverb_group_roomsize(s: *mut Synth, group: c_int, v: c_double) -> c_int;
+    fn fluid_synth_set_reverb_group_damp(s: *mut Synth, group: c_int, v: c_double) -> c_int;
+    fn fluid_synth_set_reverb_group_width(s: *mut Synth, group: c_int, v: c_double) -> c_int;
+    fn fluid_synth_set_reverb_group_level(s: *mut Synth, group: c_int, v: c_double) -> c_int;
+    fn fluid_synth_chorus_on(synth: *mut Synth, group: c_int, on: c_int) -> c_int;
+    fn fluid_synth_set_chorus_group_nr(s: *mut Synth, group: c_int, voices: c_int) -> c_int;
+    fn fluid_synth_set_chorus_group_level(s: *mut Synth, group: c_int, v: c_double) -> c_int;
+    fn fluid_synth_set_chorus_group_speed(s: *mut Synth, group: c_int, v: c_double) -> c_int;
+    fn fluid_synth_set_chorus_group_depth(s: *mut Synth, group: c_int, v: c_double) -> c_int;
+    fn fluid_synth_get_sfont_by_id(synth: *mut Synth, id: c_int) -> *mut SoundFont;
+    fn fluid_sfont_iteration_start(font: *mut SoundFont);
+    fn fluid_sfont_iteration_next(font: *mut SoundFont) -> *mut SoundFontPreset;
+    fn fluid_preset_get_name(preset: *mut SoundFontPreset) -> *const c_char;
+    fn fluid_preset_get_banknum(preset: *mut SoundFontPreset) -> c_int;
+    fn fluid_preset_get_num(preset: *mut SoundFontPreset) -> c_int;
+    fn fluid_synth_program_select(
+        synth: *mut Synth,
+        channel: c_int,
+        font: c_int,
+        bank: c_int,
+        preset: c_int,
+    ) -> c_int;
     fn fluid_synth_write_float(
         synth: *mut Synth,
         frames: c_int,
@@ -79,6 +123,64 @@ impl Fluid {
         unsafe {
             fluid_synth_all_sounds_off(self.synth, -1);
             fluid_synth_sfunload(self.synth, id, 1);
+        }
+    }
+
+    /// The instruments in a loaded soundfont, by bank and number. The caller
+    /// must not unload it meanwhile.
+    pub fn presets(&self, id: i32) -> Vec<Preset> {
+        let mut presets = Vec::new();
+        // SAFETY: the pointers come from the library and are used while the
+        // soundfont stays loaded; names are NUL-terminated.
+        unsafe {
+            let font = fluid_synth_get_sfont_by_id(self.synth, id);
+            if font.is_null() {
+                return presets;
+            }
+            fluid_sfont_iteration_start(font);
+            loop {
+                let preset = fluid_sfont_iteration_next(font);
+                if preset.is_null() {
+                    break;
+                }
+                presets.push(Preset {
+                    bank: fluid_preset_get_banknum(preset) as u16,
+                    number: fluid_preset_get_num(preset) as u8,
+                    name: CStr::from_ptr(fluid_preset_get_name(preset))
+                        .to_string_lossy()
+                        .trim()
+                        .to_owned(),
+                });
+            }
+        }
+        presets.sort_by_key(|p| (p.bank, p.number));
+        presets
+    }
+
+    /// Chooses the instrument the piano plays.
+    pub fn select(&self, id: i32, bank: u16, number: u8) {
+        // SAFETY: valid synth; unknown presets are rejected by the library.
+        unsafe {
+            fluid_synth_program_select(self.synth, 0, id, bank.into(), number.into());
+        }
+    }
+
+    pub fn apply(&self, settings: &SynthSettings) {
+        const ALL: c_int = -1;
+        let s = self.synth;
+        // SAFETY: valid synth; out-of-range values are rejected by the library.
+        unsafe {
+            fluid_synth_set_polyphony(s, settings.polyphony.into());
+            fluid_synth_reverb_on(s, ALL, settings.reverb.into());
+            fluid_synth_set_reverb_group_roomsize(s, ALL, settings.reverb_room);
+            fluid_synth_set_reverb_group_damp(s, ALL, settings.reverb_damping);
+            fluid_synth_set_reverb_group_width(s, ALL, settings.reverb_width);
+            fluid_synth_set_reverb_group_level(s, ALL, settings.reverb_level);
+            fluid_synth_chorus_on(s, ALL, settings.chorus.into());
+            fluid_synth_set_chorus_group_nr(s, ALL, settings.chorus_voices.into());
+            fluid_synth_set_chorus_group_level(s, ALL, settings.chorus_level);
+            fluid_synth_set_chorus_group_speed(s, ALL, settings.chorus_speed);
+            fluid_synth_set_chorus_group_depth(s, ALL, settings.chorus_depth);
         }
     }
 

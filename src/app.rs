@@ -4,14 +4,16 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use eframe::egui::{self, Align, ComboBox, Key, Layout, Modifiers, Slider};
+use eframe::egui::{self, Align, Key, Layout, Modifiers};
 
 use crate::audio::Audio;
 use crate::engrave::Engraver;
+use crate::fluid::Preset;
 use crate::library::{Piece, filter, load};
 use crate::library_view::LibraryView;
 use crate::midi::{Inputs, NoteEvent, listen};
 use crate::player::{Action, Player};
+use crate::sound_settings;
 use crate::store::Store;
 use crate::theme::{self, SPACE, heading, muted};
 
@@ -24,7 +26,8 @@ pub struct Paths {
 
 /// Results of work done off the UI thread.
 enum Background {
-    SoundLoaded(bool),
+    /// The instruments of the soundfont, if loading it worked.
+    SoundLoaded(Option<Vec<Preset>>),
     SoundfontAdded(Result<String, String>),
 }
 
@@ -43,6 +46,10 @@ pub struct App {
     background_in: Sender<Background>,
     soundfonts: Vec<(String, PathBuf)>,
     sound_message: String,
+    presets: Vec<Preset>,
+    sound_open: bool,
+    /// Settings changed but not yet written.
+    unsaved: bool,
 }
 
 impl App {
@@ -51,8 +58,9 @@ impl App {
         theme::install(ctx);
         let (notes_in, notes) = channel();
         let (background_in, background) = channel();
+        let store = Store::open(paths.state.join("state.json"));
         let audio = if hardware {
-            Audio::open()
+            Audio::open(store.state.settings.synth.buffer)
         } else {
             Err("sound is off".into())
         };
@@ -75,7 +83,7 @@ impl App {
 
         let wake = ctx.clone();
         let mut app = Self {
-            store: Store::open(paths.state.join("state.json")),
+            store,
             pieces: load(&paths.data),
             library: LibraryView::default(),
             player: None,
@@ -88,6 +96,9 @@ impl App {
             background_in,
             soundfonts: Vec::new(),
             sound_message: String::new(),
+            presets: Vec::new(),
+            sound_open: false,
+            unsaved: false,
             paths,
         };
         app.find_soundfonts();
@@ -104,6 +115,11 @@ impl App {
     #[allow(dead_code)]
     pub fn player(&self) -> Option<&Player> {
         self.player.as_ref()
+    }
+
+    #[allow(dead_code)]
+    pub fn has_soundfonts(&self) -> bool {
+        !self.soundfonts.is_empty()
     }
 
     pub fn open(&mut self, index: usize) {
@@ -177,9 +193,11 @@ impl App {
     }
 
     fn apply_soundfont(&mut self, ctx: &egui::Context) {
+        self.presets.clear();
         let Ok(audio) = &self.audio else { return };
         let settings = &self.store.state.settings;
         audio.synth.set_gain(settings.volume);
+        audio.synth.apply(&settings.synth);
         let chosen = self
             .soundfonts
             .iter()
@@ -190,10 +208,62 @@ impl App {
             String::new()
         };
         let (done, ctx) = (self.background_in.clone(), ctx.clone());
-        audio.use_soundfont(chosen.map(|(_, p)| p.as_path()), move |ok| {
-            let _ = done.send(Background::SoundLoaded(ok));
-            ctx.request_repaint();
-        });
+        audio.use_soundfont(
+            chosen.map(|(_, p)| p.as_path()),
+            settings.synth.preset,
+            move |presets| {
+                let _ = done.send(Background::SoundLoaded(presets));
+                ctx.request_repaint();
+            },
+        );
+    }
+
+    fn sound_window(&mut self, ctx: &egui::Context) {
+        let before = self.store.state.settings.clone();
+        let mut settings = before.clone();
+        let info = sound_settings::Info {
+            soundfonts: self.soundfonts.iter().map(|(n, _)| n.as_str()).collect(),
+            presets: &self.presets,
+            rate: self.audio.as_ref().ok().map(Audio::rate),
+            message: &self.sound_message,
+        };
+        let response = sound_settings::show(ctx, &mut settings, &info);
+        let synth_changed = settings.synth != before.synth;
+        let changed = synth_changed
+            || settings.volume != before.volume
+            || settings.soundfont != before.soundfont;
+        self.store.state.settings = settings;
+        self.unsaved |= changed;
+
+        if self.store.state.settings.soundfont != before.soundfont {
+            self.apply_soundfont(ctx);
+        } else if changed && let Ok(audio) = &mut self.audio {
+            let now = &self.store.state.settings;
+            audio.synth.set_gain(now.volume);
+            audio.synth.apply(&now.synth);
+            if let Some(preset) = now.synth.preset.filter(|p| Some(*p) != before.synth.preset) {
+                audio.select_preset(preset.0, preset.1);
+            } else if now.synth.preset.is_none()
+                && before.synth.preset.is_some()
+                && let Some(first) = self.presets.first()
+            {
+                audio.select_preset(first.bank, first.number);
+            }
+            if now.synth.buffer != before.synth.buffer
+                && let Err(e) = audio.set_buffer(now.synth.buffer)
+            {
+                self.sound_message = e;
+            }
+        }
+        if response.add_soundfont {
+            self.add_soundfont(ctx);
+        }
+        self.sound_open = !response.close;
+        // Not on every step of a dragged slider.
+        if self.unsaved && (response.close || !ctx.input(|i| i.pointer.any_down())) {
+            self.store.save();
+            self.unsaved = false;
+        }
     }
 
     fn add_soundfont(&self, ctx: &egui::Context) {
@@ -224,7 +294,8 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() {
+        // The settings window handles its own keys, Esc included.
+        if self.sound_open || ctx.egui_wants_keyboard_input() {
             return;
         }
         let Some(player) = &mut self.player else {
@@ -272,51 +343,32 @@ impl App {
                     self.store.save();
                 }
                 ui.add_space(SPACE * 3.0);
-                self.sound_controls(ui);
+                self.sound_button(ui);
             });
         });
     }
 
-    /// Laid out right to left.
-    fn sound_controls(&mut self, ui: &mut egui::Ui) {
-        if let Err(error) = &self.audio {
-            ui.label(muted(format!("No sound: {error}")));
-            return;
-        }
-        if ui.button("Add soundfont…").clicked() {
-            self.add_soundfont(ui.ctx());
-        }
-        let mut volume = self.store.state.settings.volume;
-        let slider = ui
-            .add(Slider::new(&mut volume, 0.0..=1.5).show_value(false))
-            .on_hover_text("Volume");
-        if slider.changed() {
-            self.store.state.settings.volume = volume;
-            if let Ok(audio) = &self.audio {
-                audio.synth.set_gain(volume);
+    fn sound_button(&mut self, ui: &mut egui::Ui) {
+        let name = match &self.audio {
+            Ok(_) => self
+                .store
+                .state
+                .settings
+                .soundfont
+                .as_deref()
+                .unwrap_or("off"),
+            Err(_) => "unavailable",
+        };
+        let button = ui.button(format!("Sound: {name}"));
+        let hover = match &self.audio {
+            Ok(_) => "FluidSynth settings".to_owned(),
+            Err(error) => error.clone(),
+        };
+        if button.on_hover_text(hover).clicked() {
+            self.sound_open = true;
+            if let Some(player) = &mut self.player {
+                player.halt(&self.store, self.audio.as_ref().ok());
             }
-        }
-        if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
-            self.store.save();
-        }
-        let current = self.store.state.settings.soundfont.clone();
-        let mut chosen = current.clone();
-        let off = "Off, the piano makes its own";
-        ComboBox::from_id_salt("sound")
-            .selected_text(chosen.as_deref().unwrap_or(off))
-            .width(220.0)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut chosen, None, off);
-                for (name, _) in &self.soundfonts {
-                    ui.selectable_value(&mut chosen, Some(name.clone()), name);
-                }
-            });
-        ui.label(muted("Sound"));
-        ui.label(muted(self.sound_message.clone()));
-        if chosen != current {
-            self.store.state.settings.soundfont = chosen;
-            self.store.save();
-            self.apply_soundfont(ui.ctx());
         }
     }
 }
@@ -325,16 +377,17 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Ok(message) = self.background.try_recv() {
             match message {
-                Background::SoundLoaded(ok) => {
-                    self.sound_message = if ok {
-                        String::new()
-                    } else {
-                        "Could not load that soundfont".into()
+                Background::SoundLoaded(presets) => {
+                    self.sound_message = match presets {
+                        Some(_) => String::new(),
+                        None => "Could not load that soundfont".into(),
                     };
+                    self.presets = presets.unwrap_or_default();
                 }
                 Background::SoundfontAdded(Ok(name)) => {
                     self.find_soundfonts();
                     self.store.state.settings.soundfont = Some(name);
+                    self.store.state.settings.synth.preset = None;
                     self.store.save();
                     self.apply_soundfont(ctx);
                 }
@@ -353,7 +406,8 @@ impl eframe::App for App {
         self.keys(ctx);
 
         while let Ok(event) = self.notes.try_recv() {
-            let Some(player) = &mut self.player else {
+            // Keys still sound while the settings are open, but play nothing.
+            let Some(player) = self.player.as_mut().filter(|_| !self.sound_open) else {
                 continue;
             };
             if let Some(action) = player.note(event, &mut self.store, self.audio.as_ref().ok()) {
@@ -375,6 +429,9 @@ impl eframe::App for App {
                     .inner_margin(egui::Margin::symmetric(16, 6)),
             )
             .show(ui, |ui| self.footer(ui));
+        if self.sound_open {
+            self.sound_window(ui.ctx());
+        }
 
         if let Some(player) = &mut self.player {
             let action = player.show(

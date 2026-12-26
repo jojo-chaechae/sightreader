@@ -22,11 +22,14 @@ cp -r data/library dist/AppDir/usr/share/sightreader/
 [[ -d data/soundfonts ]] && cp -r data/soundfonts dist/AppDir/usr/share/sightreader/
 cp LICENSE README.md dist/AppDir/usr/share/sightreader/
 
+# Built under another name and then renamed, so a running copy is not in the way.
+out=dist/sightreader-x86_64.AppImage
 # NO_STRIP: linuxdeploy's own strip cannot read newer distributions' libraries.
-NO_STRIP=1 LDAI_OUTPUT=dist/sightreader-x86_64.AppImage "$tool" --appimage-extract-and-run \
+NO_STRIP=1 LDAI_OUTPUT="$out.new" "$tool" --appimage-extract-and-run \
   --appdir dist/AppDir \
   --executable target/release/sightreader \
   --desktop-file packaging/sightreader.desktop \
   --icon-file packaging/sightreader.png \
   --output appimage
-ls -lh dist/*.AppImage
+mv "$out.new" "$out"
+ls -lh "$out"

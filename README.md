@@ -50,9 +50,10 @@ actually sight-reading. History and settings live in
 
 ## Sound
 
-Off by default apart from the metronome, for pianos with their own speakers. To
-have FluidSynth play your keys and pedals, pick a soundfont in the bottom bar or
-add your own `.sf2` / `.sf3` there.
+Off by default apart from the metronome, for pianos with their own speakers. The
+"Sound" button in the bottom bar opens the FluidSynth settings: soundfont (or
+add your own `.sf2` / `.sf3`), instrument, volume, reverb, chorus, audio buffer
+and polyphony. The keys sound while the window is open, so changes can be heard.
 
 The fetched pianos are from
 [FreePats](https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html): YDP

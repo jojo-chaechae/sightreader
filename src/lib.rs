@@ -7,5 +7,6 @@ mod library_view;
 pub mod midi;
 mod player;
 mod practice;
+mod sound_settings;
 mod store;
 mod theme;

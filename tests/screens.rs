@@ -62,6 +62,29 @@ fn both_modes_play_through() {
     harness.run_steps(3);
     shoot(&mut harness, "library");
 
+    // The settings window opens, takes a soundfont and closes again.
+    harness.get_by_label("Sound: unavailable").click();
+    harness.run_steps(3);
+    shoot(&mut harness, "sound-off");
+    if harness.state().has_soundfonts() {
+        harness.get_by_role(Role::ComboBox).click();
+        harness.run_steps(3);
+        harness.get_by_label("Upright Piano KW").click();
+        harness.run_steps(3);
+        shoot(&mut harness, "sound");
+        harness.get_by_label("Performance").click();
+        harness.run_steps(20);
+        shoot(&mut harness, "sound-performance");
+        harness.get_by_label("Reverb details").click();
+        harness.run_steps(20);
+        shoot(&mut harness, "sound-reverb");
+        harness.get_by_label("Reset to defaults").click();
+        harness.run_steps(3);
+    }
+    harness.get_by_label("Done").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Reset to defaults").is_none());
+
     harness
         .get_by_role_and_label(Role::Button, "Surprise me")
         .click();
