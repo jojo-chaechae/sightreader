@@ -27,26 +27,16 @@ jobs:
       - name: Update Rust
         run: rustup update stable --no-self-update && rustup default stable
 
-      - name: Cache the score library
-        id: library
-        uses: actions/cache@v6
-        with:
-          path: data/library
-          key: library-${{ hashFiles('scripts/build_library.py') }}
-
-      - name: Build the score library
-        if: steps.library.outputs.cache-hit != 'true'
+      # Prebuilt because Zenodo turns away downloads from the runners. After
+      # changing scripts/build_library.py, upload a new library-N release.
+      - name: Fetch the score library
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p data/pdmx
-          base=https://zenodo.org/records/15571083/files
-          curl -fL --retry 5 --retry-all-errors -o data/pdmx/PDMX.csv "$base/PDMX.csv?download=1"
-          curl -fL --retry 5 --retry-all-errors -o data/pdmx/mxl.tar.gz "$base/mxl.tar.gz?download=1"
-          md5sum -c <<'EOF'
-          30392ccf38bb63ce70e7afae70f9c88c  data/pdmx/PDMX.csv
-          49ffd75ecf5489c0be6d41182eb11ff7  data/pdmx/mxl.tar.gz
-          EOF
-          python3 scripts/build_library.py
-          rm -r data/pdmx
+          gh release download library-1 -p library.tar.gz
+          echo "2d5993629ac3166848d1320be80b87ca0f4c222b54db626e84cc90df3b3861e6  library.tar.gz" | sha256sum -c
+          mkdir -p data
+          tar -xzf library.tar.gz -C data
 
       - name: Cache the soundfonts
         id: soundfonts
