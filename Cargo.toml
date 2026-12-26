@@ -1,0 +1,34 @@
+[package]
+name = "sightreader"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Sight-reading practice for a MIDI piano, using public domain scores"
+
+[dependencies]
+cpal = "0.18"
+dirs = "6"
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit"] }
+midir = "0.11"
+resvg = "0.51"
+rfd = "0.18"
+roxmltree = "0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+verovio = "=0.3.6"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["wgpu", "snapshot", "eframe"] }
+
+[build-dependencies]
+pkg-config = "0.3"
+# Compiles Verovio's C++ on all cores.
+cc = { version = "1", features = ["parallel"] }
+
+# cc is only listed to switch a feature on.
+[lints.cargo]
+unused_dependencies = "allow"
+
+# Engraving and rasterising are unusably slow unoptimised.
+[profile.dev.package."*"]
+opt-level = 2

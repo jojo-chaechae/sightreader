@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=sightreader
+Comment=Sight-reading practice for a MIDI piano
+Exec=sightreader
+Icon=sightreader
+Categories=Education;Music;
+Terminal=false
