@@ -72,7 +72,7 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" \
             dist/sightreader-x86_64.AppImage dist/sightreader-x86_64.AppImage.sha256 \
-            --title "Sightreader ${GITHUB_REF_NAME#v}" --generate-notes \
+            --title "Sightreader ${GITHUB_REF_NAME#v}" \
             --notes "Linux x86_64, glibc 2.35 or newer.
 
           \`\`\`
