@@ -1,0 +1,94 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    # An old base keeps the AppImage usable on older distributions.
+    runs-on: ubuntu-22.04
+    env:
+      CC: gcc-12
+      CXX: g++-12
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-12 pkg-config libfluidsynth-dev libasound2-dev \
+            libxkbcommon-dev libwayland-dev libarchive-tools
+
+      - name: Update Rust
+        run: rustup update stable --no-self-update && rustup default stable
+
+      - name: Cache the score library
+        id: library
+        uses: actions/cache@v6
+        with:
+          path: data/library
+          key: library-${{ hashFiles('scripts/build_library.py') }}
+
+      - name: Build the score library
+        if: steps.library.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p data/pdmx
+          base=https://zenodo.org/records/15571083/files
+          curl -fL --retry 5 --retry-all-errors -o data/pdmx/PDMX.csv "$base/PDMX.csv?download=1"
+          curl -fL --retry 5 --retry-all-errors -o data/pdmx/mxl.tar.gz "$base/mxl.tar.gz?download=1"
+          md5sum -c <<'EOF'
+          30392ccf38bb63ce70e7afae70f9c88c  data/pdmx/PDMX.csv
+          49ffd75ecf5489c0be6d41182eb11ff7  data/pdmx/mxl.tar.gz
+          EOF
+          python3 scripts/build_library.py
+          rm -r data/pdmx
+
+      - name: Cache the soundfonts
+        id: soundfonts
+        uses: actions/cache@v6
+        with:
+          path: data/soundfonts
+          key: soundfonts-${{ hashFiles('scripts/fetch_soundfonts.sh') }}
+
+      - name: Fetch the soundfonts
+        if: steps.soundfonts.outputs.cache-hit != 'true'
+        run: scripts/fetch_soundfonts.sh
+
+      - name: Test
+        run: cargo test --release --lib
+
+      - name: Package the AppImage
+        run: |
+          scripts/package.sh
+          cd dist
+          sha256sum sightreader-x86_64.AppImage > sightreader-x86_64.AppImage.sha256
+
+      - uses: actions/upload-artifact@v7
+        if: github.ref_type != 'tag'
+        with:
+          name: sightreader-x86_64.AppImage
+          path: dist/sightreader-x86_64.AppImage*
+          compression-level: 0
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/sightreader-x86_64.AppImage dist/sightreader-x86_64.AppImage.sha256 \
+            --title "Sightreader ${GITHUB_REF_NAME#v}" --generate-notes \
+            --notes "Linux x86_64, glibc 2.35 or newer.
+
+          \`\`\`
+          chmod +x sightreader-x86_64.AppImage
+          ./sightreader-x86_64.AppImage
+          \`\`\`
+
+          Includes scores from [PDMX](https://zenodo.org/records/15571083) (CC BY 4.0) and two
+          [FreePats](https://freepats.zenvoid.org/) pianos: YDP Grand Piano (CC BY 3.0) and Upright Piano KW (CC0)."
